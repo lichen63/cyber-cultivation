@@ -411,16 +411,26 @@ class CalendarViewController: NSViewController {
     let now = Date()
     currentYear = calendar.component(.year, from: now)
     currentMonth = calendar.component(.month, from: now)
-    updateCalendarDisplay()
-    startTimeTimer()
 
-    // Refresh calendar when online holiday data arrives
+    // Bind callback before rendering/prefetching so async fetches always refresh the grid
     holidayService.onDataUpdated = { [weak self] in
       self?.updateCalendarDisplay()
     }
 
-    // Prefetch visible years
-    holidayService.prefetch(years: [currentYear])
+    prefetchVisibleYears()
+    updateCalendarDisplay()
+    startTimeTimer()
+  }
+
+  /// Prefetch the active year and any adjacent year visible in cross-year boundary weeks.
+  private func prefetchVisibleYears() {
+    var years = [currentYear]
+    if currentMonth == 12 {
+      years.append(currentYear + 1)
+    } else if currentMonth == 1 {
+      years.append(currentYear - 1)
+    }
+    holidayService.prefetch(years: years)
   }
 
   private func startTimeTimer() {
@@ -451,7 +461,7 @@ class CalendarViewController: NSViewController {
       currentMonth = 12
       currentYear -= 1
     }
-    holidayService.prefetch(years: [currentYear])
+    prefetchVisibleYears()
     updateCalendarDisplay()
   }
 
@@ -461,7 +471,7 @@ class CalendarViewController: NSViewController {
       currentMonth = 1
       currentYear += 1
     }
-    holidayService.prefetch(years: [currentYear])
+    prefetchVisibleYears()
     updateCalendarDisplay()
   }
 
@@ -469,6 +479,7 @@ class CalendarViewController: NSViewController {
     let now = Date()
     currentYear = calendar.component(.year, from: now)
     currentMonth = calendar.component(.month, from: now)
+    prefetchVisibleYears()
     updateCalendarDisplay()
   }
 

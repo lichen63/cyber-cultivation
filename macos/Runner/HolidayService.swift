@@ -13,17 +13,22 @@ struct HolidayEntry {
 }
 
 /// Loads and queries Chinese statutory holidays and adjustment workdays.
-/// Priority: online API (timor.tech) → disk cache → bundled JSON fallback.
+/// Priority: online API (holiday-cn CDN → timor.tech fallback) → disk cache → bundled JSON fallback.
 class HolidayService {
   static let shared = HolidayService()
 
   /// In-memory cache: year -> (dateString -> HolidayEntry)
   private var memoryCache: [Int: [String: HolidayEntry]] = [:]
-  /// Track years currently being fetched to avoid duplicate requests
+  /// Track years currently being fetched to avoid duplicate requests (guarded by fetchLock)
   private var fetchingYears: Set<Int> = []
+  private let fetchLock = NSLock()
   private let dateFormatter: DateFormatter
   /// Cache expiry: 30 days
   private let cacheMaxAge: TimeInterval = 30 * 24 * 3600
+  /// Network request timeout in seconds
+  private let requestTimeout: TimeInterval = 15
+  private let holidayCNBaseURL = "https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master"
+  private let timorBaseURL = "https://timor.tech/api/holiday/year"
   /// Callback when holiday data is loaded asynchronously
   var onDataUpdated: (() -> Void)?
 
@@ -52,9 +57,10 @@ class HolidayService {
       return cached
     }
 
-    // Try disk cache first
+    // Try disk cache first; still refresh asynchronously if the cache is stale
     if let diskData = loadFromDiskCache(forYear: year) {
       memoryCache[year] = diskData
+      fetchFromAPIIfNeeded(year: year)
       return diskData
     }
 
@@ -77,48 +83,160 @@ class HolidayService {
     }
   }
 
-  // MARK: - Online API (timor.tech)
+  // MARK: - Online API (holiday-cn CDN with timor.tech fallback)
+
+  private func beginFetch(forYear year: Int) -> Bool {
+    fetchLock.lock()
+    defer { fetchLock.unlock() }
+    if fetchingYears.contains(year) {
+      return false
+    }
+    fetchingYears.insert(year)
+    return true
+  }
+
+  private func endFetch(forYear year: Int) {
+    fetchLock.lock()
+    fetchingYears.remove(year)
+    fetchLock.unlock()
+  }
+
+  private func makeRequest(url: URL) -> URLRequest {
+    // Ignore URLCache so empty responses for newly-announced years are not
+    // pinned for hours; HolidayService manages its own 30-day disk cache.
+    URLRequest(
+      url: url,
+      cachePolicy: .reloadIgnoringLocalCacheData,
+      timeoutInterval: requestTimeout
+    )
+  }
+
+  private func applyFetchedEntries(_ entries: [String: HolidayEntry], forYear year: Int) {
+    saveToDiskCache(entries: entries, forYear: year)
+    DispatchQueue.main.async {
+      self.memoryCache[year] = entries
+      self.onDataUpdated?()
+    }
+  }
 
   private func fetchFromAPIIfNeeded(year: Int) {
-    guard !fetchingYears.contains(year) else { return }
-
     // Skip if disk cache is fresh
     if isDiskCacheFresh(forYear: year) { return }
 
-    fetchingYears.insert(year)
+    guard beginFetch(forYear: year) else { return }
 
-    let urlString = "https://timor.tech/api/holiday/year/\(year)/"
-    guard let url = URL(string: urlString) else {
-      fetchingYears.remove(year)
+    fetchFromHolidayCN(year: year) { [weak self] entries in
+      guard let self = self else { return }
+      if let entries = entries {
+        self.applyFetchedEntries(entries, forYear: year)
+        self.endFetch(forYear: year)
+        return
+      }
+
+      // Fall back to timor.tech if jsDelivr/holiday-cn is unavailable
+      self.fetchFromTimor(year: year) { [weak self] fallbackEntries in
+        guard let self = self else { return }
+        defer { self.endFetch(forYear: year) }
+        if let fallbackEntries = fallbackEntries {
+          self.applyFetchedEntries(fallbackEntries, forYear: year)
+        }
+      }
+    }
+  }
+
+  private func fetchFromHolidayCN(
+    year: Int,
+    completion: @escaping ([String: HolidayEntry]?) -> Void
+  ) {
+    guard let url = URL(string: "\(holidayCNBaseURL)/\(year).json") else {
+      completion(nil)
       return
     }
 
-    let task = URLSession.shared.dataTask(with: url) { [weak self] data, response, error in
-      defer { self?.fetchingYears.remove(year) }
+    let task = URLSession.shared.dataTask(with: makeRequest(url: url)) { [weak self] data, response, error in
+      if let error = error {
+        NSLog("HolidayService: holiday-cn request failed for \(year): \(error.localizedDescription)")
+        completion(nil)
+        return
+      }
 
-      guard let self = self,
-        let data = data,
-        error == nil,
-        let httpResponse = response as? HTTPURLResponse,
-        httpResponse.statusCode == 200
+      guard let httpResponse = response as? HTTPURLResponse,
+        httpResponse.statusCode == 200,
+        let data = data
       else {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        NSLog("HolidayService: holiday-cn returned HTTP \(status) for \(year)")
+        completion(nil)
         return
       }
 
-      guard let parsed = self.parseTimorResponse(data: data, year: year) else {
+      guard let parsed = self?.parseHolidayCNResponse(data: data) else {
+        NSLog("HolidayService: Failed to parse holiday-cn response for \(year)")
+        completion(nil)
         return
       }
 
-      // Save to disk cache
-      self.saveToDiskCache(entries: parsed, forYear: year)
-
-      // Update memory cache and notify
-      DispatchQueue.main.async {
-        self.memoryCache[year] = parsed
-        self.onDataUpdated?()
-      }
+      completion(parsed)
     }
     task.resume()
+  }
+
+  private func fetchFromTimor(
+    year: Int,
+    completion: @escaping ([String: HolidayEntry]?) -> Void
+  ) {
+    guard let url = URL(string: "\(timorBaseURL)/\(year)/") else {
+      completion(nil)
+      return
+    }
+
+    let task = URLSession.shared.dataTask(with: makeRequest(url: url)) { [weak self] data, response, error in
+      if let error = error {
+        NSLog("HolidayService: timor.tech request failed for \(year): \(error.localizedDescription)")
+        completion(nil)
+        return
+      }
+
+      guard let httpResponse = response as? HTTPURLResponse,
+        httpResponse.statusCode == 200,
+        let data = data
+      else {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        NSLog("HolidayService: timor.tech returned HTTP \(status) for \(year)")
+        completion(nil)
+        return
+      }
+
+      guard let parsed = self?.parseTimorResponse(data: data, year: year) else {
+        NSLog("HolidayService: Failed to parse timor.tech response for \(year)")
+        completion(nil)
+        return
+      }
+
+      completion(parsed)
+    }
+    task.resume()
+  }
+
+  /// Parse the NateScarlet/holiday-cn JSON response into our HolidayEntry format.
+  private func parseHolidayCNResponse(data: Data) -> [String: HolidayEntry]? {
+    guard let decoded = try? JSONDecoder().decode(HolidayCNResponse.self, from: data) else {
+      return nil
+    }
+
+    var result: [String: HolidayEntry] = [:]
+    for day in decoded.days {
+      let kind: HolidayEntry.HolidayKind = day.isOffDay ? .statutoryHoliday : .workingAdjustmentDay
+      let name: String
+      if day.isOffDay {
+        name = day.name
+      } else {
+        name = day.name.hasSuffix("调休上班") ? day.name : "\(day.name)调休上班"
+      }
+      result[day.date] = HolidayEntry(date: day.date, name: name, kind: kind)
+    }
+
+    return result.isEmpty ? nil : result
   }
 
   /// Parse the timor.tech API response into our HolidayEntry format.
@@ -247,4 +365,14 @@ private struct BundledHolidayRecord: Decodable {
   let date: String
   let name: String
   let kind: String
+}
+
+private struct HolidayCNResponse: Decodable {
+  let days: [HolidayCNDay]
+}
+
+private struct HolidayCNDay: Decodable {
+  let name: String
+  let date: String
+  let isOffDay: Bool
 }
