@@ -49,6 +49,7 @@
 		A1B2C3D401000012 /* mainland-cn-2024.json in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000012 /* mainland-cn-2024.json */; };
 		A1B2C3D401000013 /* mainland-cn-2025.json in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000013 /* mainland-cn-2025.json */; };
 		A1B2C3D401000014 /* mainland-cn-2026.json in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000014 /* mainland-cn-2026.json */; };
+		A1B2C3D401000015 /* mainland-cn-2027.json in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D400000015 /* mainland-cn-2027.json */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -114,6 +115,7 @@
 		A1B2C3D400000012 /* mainland-cn-2024.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "mainland-cn-2024.json"; path = "Resources/mainland-cn-2024.json"; sourceTree = "<group>"; };
 		A1B2C3D400000013 /* mainland-cn-2025.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "mainland-cn-2025.json"; path = "Resources/mainland-cn-2025.json"; sourceTree = "<group>"; };
 		A1B2C3D400000014 /* mainland-cn-2026.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "mainland-cn-2026.json"; path = "Resources/mainland-cn-2026.json"; sourceTree = "<group>"; };
+		A1B2C3D400000015 /* mainland-cn-2027.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "mainland-cn-2027.json"; path = "Resources/mainland-cn-2027.json"; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
 		33CEB47422A05771004F2AC0 /* Flutter-Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Release.xcconfig"; sourceTree = "<group>"; };
 		33CEB47722A0578A004F2AC0 /* Flutter-Generated.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Flutter-Generated.xcconfig"; path = "ephemeral/Flutter-Generated.xcconfig"; sourceTree = "<group>"; };
@@ -237,6 +239,7 @@
 				A1B2C3D400000012 /* mainland-cn-2024.json */,
 				A1B2C3D400000013 /* mainland-cn-2025.json */,
 				A1B2C3D400000014 /* mainland-cn-2026.json */,
+				A1B2C3D400000015 /* mainland-cn-2027.json */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -384,6 +387,7 @@
 				A1B2C3D401000012 /* mainland-cn-2024.json in Resources */,
 				A1B2C3D401000013 /* mainland-cn-2025.json in Resources */,
 				A1B2C3D401000014 /* mainland-cn-2026.json in Resources */,
+				A1B2C3D401000015 /* mainland-cn-2027.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
