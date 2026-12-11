@@ -42,7 +42,9 @@ class AppDelegate: FlutterAppDelegate {
       }
     }
     
-    let controller = mainFlutterWindow?.contentViewController as! FlutterViewController
+    guard let controller = mainFlutterWindow?.contentViewController as? FlutterViewController else {
+      return
+    }
     methodChannel = FlutterMethodChannel(
       name: "menu_bar_helper",
       binaryMessenger: controller.engine.binaryMessenger
@@ -471,15 +473,19 @@ class AppDelegate: FlutterAppDelegate {
   
   /// Load system stats data natively in Swift
   private func loadSystemStatsNatively(itemId: String) {
+    // Snapshot main-thread UI state before hopping to a background queue
+    let brightness = isDarkMode ? "dark" : "light"
+    let labels = currentLabels
+
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       guard let self = self else { return }
       
       let helper = SystemProcessHelper.shared
       var data: [String: Any] = [
         "itemId": itemId,
-        "brightness": self.isDarkMode ? "dark" : "light",
+        "brightness": brightness,
         "isLoading": false,
-        "labels": self.currentLabels
+        "labels": labels
       ]
       
       switch itemId {

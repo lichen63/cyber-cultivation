@@ -64,31 +64,32 @@ class KeyMonitorStreamHandler: NSObject, FlutterStreamHandler {
       options: .defaultTap,
       eventsOfInterest: CGEventMask(eventMask),
       callback: { (proxy, type, event, refcon) -> Unmanaged<CGEvent>? in
+        guard let refcon = refcon else {
+          return Unmanaged.passUnretained(event)
+        }
         // Re-enable the tap if macOS disabled it (e.g. after sleep/wake or timeout)
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-          if let handler = Unmanaged<KeyMonitorStreamHandler>.fromOpaque(refcon!).takeUnretainedValue() as KeyMonitorStreamHandler? {
-            if let tap = handler.eventTap {
-              CGEvent.tapEnable(tap: tap, enable: true)
-            }
+          let handler = Unmanaged<KeyMonitorStreamHandler>.fromOpaque(refcon).takeUnretainedValue()
+          if let tap = handler.eventTap {
+            CGEvent.tapEnable(tap: tap, enable: true)
           }
           return Unmanaged.passUnretained(event)
         }
-        if let streamHandler = Unmanaged<KeyMonitorStreamHandler>.fromOpaque(refcon!).takeUnretainedValue() as KeyMonitorStreamHandler? {
-          // Key Shield: block modifier combos for protected apps
-          if KeyShieldHandler.shared.shouldBlockEvent(event, type: type) {
-            // Still send the event for keyboard tracking, then block
-            streamHandler.handleCGEvent(event: event, type: type)
-            return nil
-          }
-          
+        let streamHandler = Unmanaged<KeyMonitorStreamHandler>.fromOpaque(refcon).takeUnretainedValue()
+        // Key Shield: block modifier combos for protected apps
+        if KeyShieldHandler.shared.shouldBlockEvent(event, type: type) {
+          // Still send the event for keyboard tracking, then block
           streamHandler.handleCGEvent(event: event, type: type)
-          
-          // Workaround for Flutter crash with NumLock (71)
-          if type == .keyDown {
-            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
-            if keyCode == 71 && NSRunningApplication.current.isActive {
-              return nil
-            }
+          return nil
+        }
+        
+        streamHandler.handleCGEvent(event: event, type: type)
+        
+        // Workaround for Flutter crash with NumLock (71)
+        if type == .keyDown {
+          let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+          if keyCode == 71 && NSRunningApplication.current.isActive {
+            return nil
           }
         }
         return Unmanaged.passUnretained(event)

@@ -5,7 +5,7 @@ import IOKit.ps
 class SystemInfoHandler {
   private var previousCpuInfo: host_cpu_load_info?
   private var previousNetworkBytes: (upload: UInt64, download: UInt64)?
-  private var previousNetworkTime: Date?
+  private var previousNetworkTimestamp: TimeInterval?
   private var lastNetworkUploadSpeed: Int = 0
   private var lastNetworkDownloadSpeed: Int = 0
   
@@ -16,14 +16,16 @@ class SystemInfoHandler {
     var usage: Double = 0.0
     
     if let previous = previousCpuInfo {
-      let userDiff = Double(current.cpu_ticks.0 - previous.cpu_ticks.0)
-      let systemDiff = Double(current.cpu_ticks.1 - previous.cpu_ticks.1)
-      let idleDiff = Double(current.cpu_ticks.2 - previous.cpu_ticks.2)
-      let niceDiff = Double(current.cpu_ticks.3 - previous.cpu_ticks.3)
+      // Use wrapping subtraction (&-) because host_cpu_load_info.cpu_ticks are
+      // 32-bit unsigned counters that wrap around UInt32.max after long uptime.
+      let userDiff = Double(current.cpu_ticks.0 &- previous.cpu_ticks.0)
+      let systemDiff = Double(current.cpu_ticks.1 &- previous.cpu_ticks.1)
+      let idleDiff = Double(current.cpu_ticks.2 &- previous.cpu_ticks.2)
+      let niceDiff = Double(current.cpu_ticks.3 &- previous.cpu_ticks.3)
       
       let totalTicks = userDiff + systemDiff + idleDiff + niceDiff
       if totalTicks > 0 {
-        usage = ((userDiff + systemDiff + niceDiff) / totalTicks) * 100.0
+        usage = min(max(((userDiff + systemDiff + niceDiff) / totalTicks) * 100.0, 0.0), 100.0)
       }
     }
     
@@ -75,9 +77,10 @@ class SystemInfoHandler {
   func getRamUsage() -> Double {
     var stats = vm_statistics64()
     var count = UInt32(MemoryLayout<vm_statistics64_data_t>.size / MemoryLayout<integer_t>.size)
+    let capacity = Int(count)
     
     let result: kern_return_t = withUnsafeMutablePointer(to: &stats) {
-      $0.withMemoryRebound(to: integer_t.self, capacity: 1) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
         host_statistics64(mach_host_self(), HOST_VM_INFO64, $0, &count)
       }
     }
@@ -94,9 +97,10 @@ class SystemInfoHandler {
     // Get total memory
     var hostInfo = host_basic_info()
     var hostCount = UInt32(MemoryLayout<host_basic_info_data_t>.size / MemoryLayout<integer_t>.size)
+    let hostCapacity = Int(hostCount)
     
     let hostResult: kern_return_t = withUnsafeMutablePointer(to: &hostInfo) {
-      $0.withMemoryRebound(to: integer_t.self, capacity: Int(hostCount)) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: hostCapacity) {
         host_info(mach_host_self(), HOST_BASIC_INFO, $0, &hostCount)
       }
     }
@@ -106,9 +110,10 @@ class SystemInfoHandler {
     }
     
     let totalMemory = Double(hostInfo.max_mem)
+    guard totalMemory > 0 else { return 0.0 }
     let usedMemory = active + wired + compressed
     
-    return (usedMemory / totalMemory) * 100.0
+    return min(max((usedMemory / totalMemory) * 100.0, 0.0), 100.0)
   }
   
   func getDiskUsage() -> Double {
@@ -118,9 +123,10 @@ class SystemInfoHandler {
       let values = try fileURL.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey])
       
       if let totalCapacity = values.volumeTotalCapacity,
-         let availableCapacity = values.volumeAvailableCapacity {
-        let usedCapacity = totalCapacity - availableCapacity
-        return (Double(usedCapacity) / Double(totalCapacity)) * 100.0
+         let availableCapacity = values.volumeAvailableCapacity,
+         totalCapacity > 0 {
+        let usedCapacity = max(0, totalCapacity - availableCapacity)
+        return min(max((Double(usedCapacity) / Double(totalCapacity)) * 100.0, 0.0), 100.0)
       }
     } catch {
       return 0.0
@@ -152,12 +158,13 @@ class SystemInfoHandler {
       let interface = ptr.pointee
       let name = String(cString: interface.ifa_name)
       
-      // Only count physical interfaces (en0, en1, etc.)
-      if name.hasPrefix("en") || name.hasPrefix("utun") || name.hasPrefix("pdp_ip") {
+      // Only count link-layer entries for physical/VPN interfaces (ifa_data is if_data for AF_LINK)
+      let isLinkLayer = interface.ifa_addr?.pointee.sa_family == UInt8(AF_LINK)
+      if isLinkLayer && (name.hasPrefix("en") || name.hasPrefix("utun") || name.hasPrefix("pdp_ip")) {
         if let data = interface.ifa_data {
           let networkData = data.assumingMemoryBound(to: if_data.self).pointee
-          totalUpload += UInt64(networkData.ifi_obytes)
-          totalDownload += UInt64(networkData.ifi_ibytes)
+          totalUpload = totalUpload &+ UInt64(networkData.ifi_obytes)
+          totalDownload = totalDownload &+ UInt64(networkData.ifi_ibytes)
         }
       }
       
@@ -168,24 +175,32 @@ class SystemInfoHandler {
       }
     }
     
-    let now = Date()
+    let now = ProcessInfo.processInfo.systemUptime
     
-    if let previousBytes = previousNetworkBytes, let previousTime = previousNetworkTime {
-      let timeDiff = now.timeIntervalSince(previousTime)
+    if let previousBytes = previousNetworkBytes, let previousTimestamp = previousNetworkTimestamp {
+      let timeDiff = now - previousTimestamp
       if timeDiff > 0 {
         let uploadDiff = totalUpload >= previousBytes.upload ? totalUpload - previousBytes.upload : 0
         let downloadDiff = totalDownload >= previousBytes.download ? totalDownload - previousBytes.download : 0
         
-        lastNetworkUploadSpeed = Int(Double(uploadDiff) / timeDiff)
-        lastNetworkDownloadSpeed = Int(Double(downloadDiff) / timeDiff)
+        lastNetworkUploadSpeed = Self.safeBytesPerSecond(bytes: uploadDiff, seconds: timeDiff)
+        lastNetworkDownloadSpeed = Self.safeBytesPerSecond(bytes: downloadDiff, seconds: timeDiff)
         
         previousNetworkBytes = (totalUpload, totalDownload)
-        previousNetworkTime = now
+        previousNetworkTimestamp = now
       }
     } else {
       previousNetworkBytes = (totalUpload, totalDownload)
-      previousNetworkTime = now
+      previousNetworkTimestamp = now
     }
+  }
+  
+  private static func safeBytesPerSecond(bytes: UInt64, seconds: TimeInterval) -> Int {
+    guard seconds > 0 else { return 0 }
+    let rate = Double(bytes) / seconds
+    guard rate.isFinite && rate >= 0 else { return 0 }
+    let maxSafeRate = Double(Int.max / 2)
+    return Int(min(rate, maxSafeRate))
   }
   
   func getAllStats() -> [String: Any] {
@@ -219,9 +234,9 @@ class SystemInfoHandler {
     
     do {
       try process.run()
-      process.waitUntilExit()
-      
+      // Drain pipe before waiting to prevent deadlock if output exceeds pipe buffer size
       let data = pipe.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
       guard let output = String(data: data, encoding: .utf8) else {
         return []
       }
@@ -289,8 +304,14 @@ class SystemInfoHandler {
           let powerSource = description[kIOPSPowerSourceStateKey] as? String ?? ""
           let isOnPower = powerSource == kIOPSACPowerValue
           
-          // Calculate percentage
-          let level = maxCapacity > 0 ? (currentCapacity * 100) / maxCapacity : 0
+          // Calculate percentage safely without Int multiplication overflow
+          let level: Int
+          if maxCapacity > 0 {
+            let pct = (Double(currentCapacity) * 100.0) / Double(maxCapacity)
+            level = pct.isFinite ? min(max(Int(pct), 0), 100) : 0
+          } else {
+            level = 0
+          }
           return (level, isOnPower)
         }
       }

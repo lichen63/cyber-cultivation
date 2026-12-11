@@ -88,7 +88,9 @@ struct LunarService {
   /// Determines if the given date falls in a lunar leap month.
   /// Uses monthSymbols to detect "闰" prefix without requiring macOS 14+ isLeapMonth.
   private static func isLeapMonth(date: Date, calendar: Calendar) -> Bool {
-    let monthSymbol = calendar.monthSymbols[calendar.component(.month, from: date) - 1]
+    let index = calendar.component(.month, from: date) - 1
+    guard calendar.monthSymbols.indices.contains(index) else { return false }
+    let monthSymbol = calendar.monthSymbols[index]
     return monthSymbol.hasPrefix("闰")
   }
 

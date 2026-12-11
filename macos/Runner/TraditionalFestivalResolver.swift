@@ -39,7 +39,9 @@ struct TraditionalFestivalResolver {
   /// Check if a given Gregorian date is 除夕 (Lunar New Year's Eve).
   /// 除夕 is the last day of lunar month 12 — either 三十 or 廿九.
   func isLunarNewYearsEve(date: Date) -> Bool {
-    let nextDay = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: date)!
+    guard let nextDay = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: date) else {
+      return false
+    }
     let nextDayComponents = chineseCalendar.dateComponents([.month, .day], from: nextDay)
     // If the next day is lunar month 1, day 1, then today is 除夕
     return nextDayComponents.month == 1 && nextDayComponents.day == 1

@@ -54,19 +54,20 @@ class MenuBarPopoverViewController: NSViewController {
     private func updateContent() {
         let contentView = buildContentView()
         
-        if hostingView == nil {
-            hostingView = NSHostingView(rootView: AnyView(contentView))
-            hostingView!.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(hostingView!)
+        if let existingHostingView = hostingView {
+            existingHostingView.rootView = AnyView(contentView)
+        } else {
+            let newHostingView = NSHostingView(rootView: AnyView(contentView))
+            newHostingView.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(newHostingView)
             
             NSLayoutConstraint.activate([
-                hostingView!.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                hostingView!.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                hostingView!.topAnchor.constraint(equalTo: view.topAnchor),
-                hostingView!.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                newHostingView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                newHostingView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                newHostingView.topAnchor.constraint(equalTo: view.topAnchor),
+                newHostingView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             ])
-        } else {
-            hostingView!.rootView = AnyView(contentView)
+            hostingView = newHostingView
         }
         
         // Update preferred content size based on item type

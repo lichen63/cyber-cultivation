@@ -73,7 +73,7 @@ class SystemProcessHelper {
                 // Store as bytes for consistent formatting
                 processes.append([
                     "pid": pid,
-                    "memory": rssKb * 1024,
+                    "memory": safeMultiply(rssKb, 1024),
                     "name": name
                 ])
             }
@@ -115,8 +115,8 @@ class SystemProcessHelper {
                 pidToData[pid] = [
                     "pid": pid,
                     "name": truncatedName,
-                    "bytesRead": count * 4096,  // Estimated read bytes
-                    "bytesWritten": count * 2048  // Estimated write bytes
+                    "bytesRead": safeMultiply(count, 4096),  // Estimated read bytes
+                    "bytesWritten": safeMultiply(count, 2048)  // Estimated write bytes
                 ]
             }
         }
@@ -173,8 +173,8 @@ class SystemProcessHelper {
                 processes.append([
                     "pid": pid,
                     "name": name,
-                    "bytesRead": rss * 10,
-                    "bytesWritten": rss * 5
+                    "bytesRead": safeMultiply(rss, 10),
+                    "bytesWritten": safeMultiply(rss, 5)
                 ])
             }
         }
@@ -203,7 +203,7 @@ class SystemProcessHelper {
                 let processInfo = parts[0].trimmingCharacters(in: .whitespaces)
                 let bytesIn = Int(parts[1].trimmingCharacters(in: .whitespaces)) ?? 0
                 let bytesOut = Int(parts[2].trimmingCharacters(in: .whitespaces)) ?? 0
-                let totalBytes = bytesIn + bytesOut
+                let totalBytes = safeAdd(bytesIn, bytesOut)
                 
                 if totalBytes > 0 {
                     // Extract process name and pid (format: name.pid)
@@ -245,8 +245,8 @@ class SystemProcessHelper {
         
         // Sort by total bytes and return top results
         let sorted = pidToData.values.sorted { a, b in
-            let totalA = (a["download"] as? Int ?? 0) + (a["upload"] as? Int ?? 0)
-            let totalB = (b["download"] as? Int ?? 0) + (b["upload"] as? Int ?? 0)
+            let totalA = safeAdd(a["download"] as? Int ?? 0, a["upload"] as? Int ?? 0)
+            let totalB = safeAdd(b["download"] as? Int ?? 0, b["upload"] as? Int ?? 0)
             return totalA > totalB
         }
         
@@ -586,6 +586,22 @@ class SystemProcessHelper {
         return path
     }
     
+    private func safeAdd(_ lhs: Int, _ rhs: Int) -> Int {
+        let (result, overflow) = lhs.addingReportingOverflow(rhs)
+        if overflow {
+            return (lhs >= 0 && rhs >= 0) ? Int.max : Int.min
+        }
+        return result
+    }
+
+    private func safeMultiply(_ lhs: Int, _ rhs: Int) -> Int {
+        let (result, overflow) = lhs.multipliedReportingOverflow(by: rhs)
+        if overflow {
+            return (lhs >= 0) == (rhs >= 0) ? Int.max : Int.min
+        }
+        return result
+    }
+
     private func runCommand(_ command: String, arguments: [String]) -> String? {
         let task = Process()
         let pipe = Pipe()
@@ -597,9 +613,9 @@ class SystemProcessHelper {
         
         do {
             try task.run()
-            task.waitUntilExit()
-            
+            // Drain stdout before waitUntilExit to avoid pipe buffer deadlocks on large outputs
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
             return String(data: data, encoding: .utf8)
         } catch {
             return nil
