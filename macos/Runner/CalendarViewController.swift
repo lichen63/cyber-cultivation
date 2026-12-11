@@ -763,8 +763,8 @@ class CalendarViewController: NSViewController {
   private func generateDays(for month: Int, in year: Int) -> [[DateComponents]] {
     let dateComponents = DateComponents(year: year, month: month)
 
-    guard let range = calendar.range(of: .day, in: .month, for: calendar.date(from: dateComponents)!),
-      let firstDayOfMonth = calendar.date(from: dateComponents),
+    guard let firstDayOfMonth = calendar.date(from: dateComponents),
+      let range = calendar.range(of: .day, in: .month, for: firstDayOfMonth),
       let firstWeekdayOfMonth = calendar.dateComponents([.weekday], from: firstDayOfMonth).weekday
     else {
       return []
@@ -778,8 +778,11 @@ class CalendarViewController: NSViewController {
     var previousMonthComponents = dateComponents
     previousMonthComponents.month = (month == 1) ? 12 : month - 1
     previousMonthComponents.year = (month == 1) ? year - 1 : year
-    let previousMonthDate = calendar.date(from: previousMonthComponents)!
-    let previousMonthDays = calendar.range(of: .day, in: .month, for: previousMonthDate)!.count
+    guard let previousMonthDate = calendar.date(from: previousMonthComponents),
+      let previousMonthDays = calendar.range(of: .day, in: .month, for: previousMonthDate)?.count
+    else {
+      return []
+    }
 
     var allDays: [DateComponents] = []
 

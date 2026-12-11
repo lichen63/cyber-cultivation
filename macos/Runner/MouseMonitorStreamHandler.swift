@@ -44,18 +44,19 @@ class MouseMonitorStreamHandler: NSObject, FlutterStreamHandler {
       options: .listenOnly,
       eventsOfInterest: CGEventMask(eventMask),
       callback: { (proxy, type, event, refcon) -> Unmanaged<CGEvent>? in
+        guard let refcon = refcon else {
+          return Unmanaged.passUnretained(event)
+        }
         // Re-enable the tap if macOS disabled it (e.g. after sleep/wake or timeout)
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-          if let handler = Unmanaged<MouseMonitorStreamHandler>.fromOpaque(refcon!).takeUnretainedValue() as MouseMonitorStreamHandler? {
-            if let tap = handler.eventTap {
-              CGEvent.tapEnable(tap: tap, enable: true)
-            }
+          let handler = Unmanaged<MouseMonitorStreamHandler>.fromOpaque(refcon).takeUnretainedValue()
+          if let tap = handler.eventTap {
+            CGEvent.tapEnable(tap: tap, enable: true)
           }
           return Unmanaged.passUnretained(event)
         }
-        if let streamHandler = Unmanaged<MouseMonitorStreamHandler>.fromOpaque(refcon!).takeUnretainedValue() as MouseMonitorStreamHandler? {
-          streamHandler.handleCGEvent(event: event)
-        }
+        let streamHandler = Unmanaged<MouseMonitorStreamHandler>.fromOpaque(refcon).takeUnretainedValue()
+        streamHandler.handleCGEvent(event: event)
         return Unmanaged.passUnretained(event)
       },
       userInfo: Unmanaged.passUnretained(self).toOpaque()

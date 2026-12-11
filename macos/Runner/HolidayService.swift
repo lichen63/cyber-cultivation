@@ -279,7 +279,9 @@ class HolidayService {
   // MARK: - Disk Cache
 
   private var cacheDirectory: URL {
-    let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+    let appSupport =
+      FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+      ?? FileManager.default.temporaryDirectory
     let dir = appSupport.appendingPathComponent("CyberCultivation/holiday-cache", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     return dir
