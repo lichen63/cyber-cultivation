@@ -48,10 +48,11 @@ Please follow these rules in every interaction:
     - Ensure that any changes maintain a successful build state. 
     - Verify imports and dependencies.
 
-12. **Testing**:
+12. **Testing & Local App Verification**:
     - Add tests for new features in the appropriate directory (`test/models/`, `test/services/`, `test/widgets/`, `test/integration/`).
     - Follow existing test patterns and ensure all tests pass (`flutter test`).
     - Test edge cases and error handling; avoid unused variables in tests.
+    - **Mandatory runtime check**: Whenever adding, updating, or removing a feature or fixing a bug, you MUST build and launch the local macOS Debug app (`CyberCultivationDev.app`) and verify end-to-end that the code change works as expected at runtime before handing off (cleaning up temporary test processes/files afterwards).
 
 13. **Proactive Review**: 
     - After completing the user's specific request, consider potential side effects or related issues.
