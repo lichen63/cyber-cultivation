@@ -97,6 +97,14 @@ class InputMonitorService extends ChangeNotifier {
     _startIdleCheck();
   }
 
+  /// Re-subscribes native keyboard and mouse event streams (e.g. immediately
+  /// after accessibility permission is granted).
+  void restart() {
+    if (_disposed) return;
+    _setupKeyboardListener();
+    _setupMouseListener();
+  }
+
   void _setupKeyboardListener() {
     _keySubscription?.cancel();
     _keySubscription = _keyEventChannel.receiveBroadcastStream().listen(

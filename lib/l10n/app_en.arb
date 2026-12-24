@@ -213,13 +213,17 @@
     "@accessibilityDialogContent": {
         "description": "Content explaining why accessibility is needed"
     },
-    "accessibilityDialogInstructions": "Please enable accessibility for this app in System Settings → Privacy & Security → Accessibility.",
+    "accessibilityDialogInstructions": "Please enable this app in the opened System Settings page (Privacy & Security → Accessibility or System & App Protection Override). If it is not listed, click '+' to add it.",
     "@accessibilityDialogInstructions": {
         "description": "Instructions for granting accessibility permission"
     },
     "accessibilityDialogOpenSettings": "Open Settings",
     "@accessibilityDialogOpenSettings": {
         "description": "Button to open system settings"
+    },
+    "accessibilityDialogRevealApp": "Reveal App",
+    "@accessibilityDialogRevealApp": {
+        "description": "Button to reveal the app bundle in Finder for adding to System Settings"
     },
     "accessibilityDialogLater": "Later",
     "@accessibilityDialogLater": {
@@ -2196,5 +2200,14 @@
     "calendarWeekdaySat": "Sat",
     "@calendarWeekdaySat": {
         "description": "Saturday abbreviation for bottom date display"
+    },
+    "appVersionText": "Version {version}",
+    "@appVersionText": {
+        "description": "Application version label displayed at the bottom of the settings dialog",
+        "placeholders": {
+            "version": {
+                "type": "String"
+            }
+        }
     }
 }

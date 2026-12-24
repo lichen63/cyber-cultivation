@@ -99,6 +99,7 @@ unlinked_spec.ds
 **/macos/Flutter/GeneratedPluginRegistrant.swift
 **/macos/Flutter/ephemeral
 **/xcuserdata/
+macos/Runner/Configs/LocalSigning.xcconfig
 
 # Windows
 **/windows/flutter/generated_plugin_registrant.cc

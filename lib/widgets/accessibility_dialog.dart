@@ -15,9 +15,13 @@ class AccessibilityService {
     AppConstants.accessibilityChannel,
   );
 
+  /// Platform check predicate, overridable in tests for host-independent testing.
+  @visibleForTesting
+  static bool Function() isMacOS = () => Platform.isMacOS;
+
   /// Checks if accessibility permission is granted without prompting.
   static Future<bool> checkAccessibility() async {
-    if (!Platform.isMacOS) return true;
+    if (!isMacOS()) return true;
     try {
       final result = await _channel.invokeMethod<bool>('checkAccessibility');
       return result ?? false;
@@ -28,7 +32,7 @@ class AccessibilityService {
 
   /// Requests accessibility permission with system prompt.
   static Future<bool> requestAccessibility() async {
-    if (!Platform.isMacOS) return true;
+    if (!isMacOS()) return true;
     try {
       final result = await _channel.invokeMethod<bool>('requestAccessibility');
       return result ?? false;
@@ -39,9 +43,19 @@ class AccessibilityService {
 
   /// Opens the Accessibility settings in System Preferences.
   static Future<void> openAccessibilitySettings() async {
-    if (!Platform.isMacOS) return;
+    if (!isMacOS()) return;
     try {
       await _channel.invokeMethod<void>('openAccessibilitySettings');
+    } on PlatformException {
+      // Ignore errors
+    }
+  }
+
+  /// Reveals the running .app bundle in Finder so users can add/drag it in System Settings.
+  static Future<void> revealAppInFinder() async {
+    if (!isMacOS()) return;
+    try {
+      await _channel.invokeMethod<void>('revealAppInFinder');
     } on PlatformException {
       // Ignore errors
     }
@@ -91,6 +105,8 @@ class AccessibilityDialog extends StatefulWidget {
 class _AccessibilityDialogState extends State<AccessibilityDialog> {
   Timer? _permissionCheckTimer;
   bool _isPolling = false;
+  bool _isOpeningSettings = false;
+  bool _isCompleted = false;
 
   AppThemeColors get _colors => widget.themeColors;
 
@@ -102,7 +118,7 @@ class _AccessibilityDialogState extends State<AccessibilityDialog> {
 
   /// Starts polling for permission changes.
   void _startPolling() {
-    if (_isPolling) return;
+    if (_isPolling || _isCompleted) return;
     _isPolling = true;
     _permissionCheckTimer = Timer.periodic(_kPermissionPollInterval, (_) {
       _checkPermissionAndClose();
@@ -116,26 +132,52 @@ class _AccessibilityDialogState extends State<AccessibilityDialog> {
     _isPolling = false;
   }
 
+  /// Completes the dialog exactly once when accessibility permission is granted.
+  void _completeWithPermissionGranted() {
+    if (_isCompleted || !mounted) return;
+    _isCompleted = true;
+    _stopPolling();
+    Navigator.of(context).pop();
+    widget.onPermissionGranted?.call();
+  }
+
   /// Checks if permission was granted and closes the dialog if so.
   Future<void> _checkPermissionAndClose() async {
     final isGranted = await AccessibilityService.checkAccessibility();
-    if (isGranted && mounted) {
-      _stopPolling();
-      Navigator.of(context).pop();
-      widget.onPermissionGranted?.call();
+    if (isGranted) {
+      _completeWithPermissionGranted();
     }
   }
 
-  void _onOpenSettingsPressed() {
-    AccessibilityService.openAccessibilitySettings();
-    _startPolling();
-    widget.onOpenSettings?.call();
+  Future<void> _onOpenSettingsPressed() async {
+    if (_isOpeningSettings || _isCompleted) return;
+    _isOpeningSettings = true;
+    try {
+      final isGranted = await AccessibilityService.requestAccessibility();
+      if (!mounted || _isCompleted) return;
+      if (isGranted) {
+        _completeWithPermissionGranted();
+        return;
+      }
+      await AccessibilityService.openAccessibilitySettings();
+      if (!mounted || _isCompleted) return;
+      _startPolling();
+      widget.onOpenSettings?.call();
+    } finally {
+      _isOpeningSettings = false;
+    }
   }
 
   void _onLaterPressed() {
+    if (_isCompleted) return;
+    _isCompleted = true;
     _stopPolling();
     Navigator.of(context).pop();
     widget.onLater?.call();
+  }
+
+  Future<void> _onRevealAppPressed() async {
+    await AccessibilityService.revealAppInFinder();
   }
 
   @override
@@ -188,7 +230,10 @@ class _AccessibilityDialogState extends State<AccessibilityDialog> {
                 const SizedBox(height: 16),
                 Text(
                   l10n.accessibilityDialogInstructions,
-                  style: TextStyle(color: _colors.secondaryText, fontSize: AppConstants.fontSizeDialogHint),
+                  style: TextStyle(
+                    color: _colors.secondaryText,
+                    fontSize: AppConstants.fontSizeDialogHint,
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 24),
@@ -204,6 +249,14 @@ class _AccessibilityDialogState extends State<AccessibilityDialog> {
                         l10n.accessibilityDialogLater,
                         style: TextStyle(color: _colors.secondaryText),
                       ),
+                    ),
+                    OutlinedButton(
+                      onPressed: _onRevealAppPressed,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _colors.accent,
+                        side: BorderSide(color: _colors.accent),
+                      ),
+                      child: Text(l10n.accessibilityDialogRevealApp),
                     ),
                     ElevatedButton(
                       onPressed: _onOpenSettingsPressed,

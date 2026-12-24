@@ -3,22 +3,47 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../constants.dart';
 import '../models/game_data.dart';
 
 class GameDataService {
   static const String _fileName = 'game_save.json';
 
-  Future<String> _getFilePath() async {
-    if (kDebugMode) {
-      // In debug mode, save to current working directory for easier debugging
-      final currentDir = Directory.current.path;
-      return '$currentDir/$_fileName';
-    } else {
-      // In release/production mode, use Application Support directory
-      final directory = await getApplicationSupportDirectory();
-      return '${directory.path}/$_fileName';
+  /// Resolves the directory path used for storing `game_save.json`.
+  ///
+  /// In debug mode:
+  /// 1. Honors [AppConstants.debugSaveDirEnvVar] when set (e.g. LaunchServices).
+  /// 2. Uses `Directory.current.path` unless it is the read-only root `/`.
+  /// 3. Falls back to Application Support when launched from `/`.
+  ///
+  /// In release mode, always uses Application Support.
+  static Future<String> getSaveDirectoryPath({
+    bool isDebug = kDebugMode,
+    Map<String, String>? environment,
+    String? currentDirectoryPath,
+    Future<Directory> Function()? getAppSupportDir,
+  }) async {
+    if (isDebug) {
+      final env = environment ?? Platform.environment;
+      final overrideDir = env[AppConstants.debugSaveDirEnvVar]?.trim();
+      if (overrideDir != null && overrideDir.isNotEmpty) {
+        return overrideDir;
+      }
+      final currentDir = currentDirectoryPath ?? Directory.current.path;
+      if (currentDir != '/') {
+        return currentDir;
+      }
     }
+    final directory =
+        await (getAppSupportDir ?? getApplicationSupportDirectory)();
+    return directory.path;
+  }
+
+  Future<String> _getFilePath() async {
+    final dirPath = await getSaveDirectoryPath();
+    return p.join(dirPath, _fileName);
   }
 
   Future<void> saveGameData(GameData data) async {

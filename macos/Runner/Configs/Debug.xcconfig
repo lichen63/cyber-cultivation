@@ -1,2 +1,13 @@
 #include "../../Flutter/Flutter-Debug.xcconfig"
 #include "Warnings.xcconfig"
+
+APP_PRODUCT_NAME = CyberCultivationDev
+APP_BUNDLE_IDENTIFIER = com.lichen.cyberCultivation.debug
+
+// Default to ad-hoc signing so CI and fresh clones build without a local certificate.
+// Run tools/setup_macos_dev_signing.sh to generate LocalSigning.xcconfig (gitignored)
+// with a stable local certificate so macOS TCC permissions persist across Debug rebuilds.
+CODE_SIGN_IDENTITY = -
+CODE_SIGN_STYLE = Manual
+#include? "LocalSigning.xcconfig"
+

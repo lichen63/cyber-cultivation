@@ -949,7 +949,11 @@ class _MyHomePageState extends State<MyHomePage>
     if (!isGranted && mounted) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          AccessibilityDialog.show(context: context, themeColors: _themeColors);
+          AccessibilityDialog.show(
+            context: context,
+            themeColors: _themeColors,
+            onPermissionGranted: _inputMonitorService.restart,
+          );
         }
       });
     }
