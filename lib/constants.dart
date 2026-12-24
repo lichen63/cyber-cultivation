@@ -123,6 +123,10 @@ class AppConstants {
   // App Info
   static const String appTitle = 'Cyber Cultivation';
 
+  /// Optional environment variable specifying the save directory in debug mode
+  /// (used when launching via LaunchServices where `Directory.current` is `/`).
+  static const String debugSaveDirEnvVar = 'CYBER_CULTIVATION_SAVE_DIR';
+
   // Window Configuration
   static const double defaultWindowWidth = 600.0;
   static const double defaultWindowHeight = 600.0;

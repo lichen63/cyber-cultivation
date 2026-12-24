@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -14,18 +17,32 @@ void main() {
   group('AccessibilityDialog', () {
     late List<String> methodCalls;
     late bool requestResult;
+    late bool checkResult;
+    Completer<bool>? pendingCheckCompleter;
+    Completer<bool>? pendingRequestCompleter;
 
     setUp(() {
       methodCalls = [];
       requestResult = false;
+      checkResult = false;
+      pendingCheckCompleter = null;
+      pendingRequestCompleter = null;
+      AccessibilityService.isMacOS = () => true;
+
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
             methodCalls.add(call.method);
             switch (call.method) {
               case 'requestAccessibility':
+                if (pendingRequestCompleter != null) {
+                  return pendingRequestCompleter!.future;
+                }
                 return requestResult;
               case 'checkAccessibility':
-                return requestResult;
+                if (pendingCheckCompleter != null) {
+                  return pendingCheckCompleter!.future;
+                }
+                return checkResult;
               case 'openAccessibilitySettings':
                 return null;
               case 'revealAppInFinder':
@@ -37,42 +54,58 @@ void main() {
     });
 
     tearDown(() {
+      AccessibilityService.isMacOS = () => Platform.isMacOS;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
     });
 
-    Widget createTestWidget({
+    Future<void> pumpDialogOnSeparateRoute(
+      WidgetTester tester, {
       Locale locale = const Locale('en'),
       VoidCallback? onOpenSettings,
       VoidCallback? onPermissionGranted,
-    }) {
-      return MaterialApp(
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          GlobalMaterialLocalizations.delegate,
-          GlobalCupertinoLocalizations.delegate,
-          GlobalWidgetsLocalizations.delegate,
-        ],
-        supportedLocales: const [Locale('en'), Locale('zh')],
-        locale: locale,
-        home: Scaffold(
-          body: AccessibilityDialog(
-            themeColors: AppThemeColors.dark,
-            onOpenSettings: onOpenSettings,
-            onPermissionGranted: onPermissionGranted,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(locale),
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            GlobalMaterialLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+          ],
+          supportedLocales: const [Locale('en'), Locale('zh')],
+          locale: locale,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: TextButton(
+                  onPressed: () => AccessibilityDialog.show(
+                    context: context,
+                    themeColors: AppThemeColors.dark,
+                    onOpenSettings: onOpenSettings,
+                    onPermissionGranted: onPermissionGranted,
+                  ),
+                  child: const Text('Home'),
+                ),
+              ),
+            ),
           ),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Home'));
+      await tester.pumpAndSettle();
     }
 
     testWidgets(
       'requests accessibility to register app before opening settings when not granted',
       (WidgetTester tester) async {
         var openSettingsCalled = false;
-        await tester.pumpWidget(
-          createTestWidget(onOpenSettings: () => openSettingsCalled = true),
+        await pumpDialogOnSeparateRoute(
+          tester,
+          onOpenSettings: () => openSettingsCalled = true,
         );
-        await tester.pumpAndSettle();
 
         await tester.tap(find.text('Open Settings'));
         await tester.pump();
@@ -82,38 +115,70 @@ void main() {
           equals(['requestAccessibility', 'openAccessibilitySettings']),
         );
         expect(openSettingsCalled, isTrue);
+        expect(find.byType(AccessibilityDialog), findsOneWidget);
       },
     );
 
     testWidgets(
-      'closes dialog immediately without opening settings when request returns granted',
+      'dismisses dialog route and keeps home route when request returns granted',
       (WidgetTester tester) async {
         requestResult = true;
-        var grantedCalled = false;
+        var grantedCount = 0;
         var openSettingsCalled = false;
 
-        await tester.pumpWidget(
-          createTestWidget(
-            onOpenSettings: () => openSettingsCalled = true,
-            onPermissionGranted: () => grantedCalled = true,
-          ),
+        await pumpDialogOnSeparateRoute(
+          tester,
+          onOpenSettings: () => openSettingsCalled = true,
+          onPermissionGranted: () => grantedCount++,
         );
-        await tester.pumpAndSettle();
 
         await tester.tap(find.text('Open Settings'));
         await tester.pumpAndSettle();
 
         expect(methodCalls, equals(['requestAccessibility']));
-        expect(grantedCalled, isTrue);
+        expect(grantedCount, 1);
         expect(openSettingsCalled, isFalse);
+        expect(find.byType(AccessibilityDialog), findsNothing);
+        expect(find.text('Home'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'completes only once when polling check and Open Settings request both return true',
+      (WidgetTester tester) async {
+        var grantedCount = 0;
+        await pumpDialogOnSeparateRoute(
+          tester,
+          onPermissionGranted: () => grantedCount++,
+        );
+
+        // First tap starts polling (request returns false).
+        await tester.tap(find.text('Open Settings'));
+        await tester.pump();
+
+        // Next poll and second Open Settings tap overlap in flight.
+        pendingCheckCompleter = Completer<bool>();
+        pendingRequestCompleter = Completer<bool>();
+
+        // Trigger one periodic poll tick (1 second).
+        await tester.pump(const Duration(seconds: 1));
+        await tester.tap(find.text('Open Settings'));
+        await tester.pump();
+
+        pendingCheckCompleter!.complete(true);
+        pendingRequestCompleter!.complete(true);
+        await tester.pumpAndSettle();
+
+        expect(grantedCount, 1);
+        expect(find.byType(AccessibilityDialog), findsNothing);
+        expect(find.text('Home'), findsOneWidget);
       },
     );
 
     testWidgets('reveals app in Finder when Reveal App button is tapped', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(createTestWidget());
-      await tester.pumpAndSettle();
+      await pumpDialogOnSeparateRoute(tester);
 
       await tester.tap(find.text('Reveal App'));
       await tester.pump();
@@ -124,15 +189,13 @@ void main() {
     testWidgets('displays updated macOS instructions in English and Chinese', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(createTestWidget(locale: const Locale('en')));
-      await tester.pumpAndSettle();
+      await pumpDialogOnSeparateRoute(tester, locale: const Locale('en'));
       expect(
         find.textContaining('System & App Protection Override'),
         findsOneWidget,
       );
 
-      await tester.pumpWidget(createTestWidget(locale: const Locale('zh')));
-      await tester.pumpAndSettle();
+      await pumpDialogOnSeparateRoute(tester, locale: const Locale('zh'));
       expect(find.textContaining('系统与应用保护覆盖'), findsOneWidget);
     });
   });

@@ -43,7 +43,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-open -n --stdout "$LOG_FILE" --stderr "$LOG_FILE" "$APP_PATH"
+open -n \
+  --env "CYBER_CULTIVATION_SAVE_DIR=$REPO_ROOT" \
+  --stdout "$LOG_FILE" \
+  --stderr "$LOG_FILE" \
+  "$APP_PATH"
 
 # Wait for the Dart VM Service URL printed by the Flutter engine
 VM_URL=""

@@ -1,13 +1,12 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:cyber_cultivation/l10n/app_localizations.dart';
 import '../constants.dart';
 import '../models/key_shield_config.dart';
 import '../models/menu_bar_settings.dart';
+import '../services/game_data_service.dart';
 import '../services/menu_bar_info_service.dart';
 import 'menu_bar_settings_dialog.dart';
 import 'key_shield_settings.dart';
@@ -501,15 +500,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
 
   Future<void> _openSaveFolder() async {
     try {
-      String path;
-      if (kDebugMode) {
-        // In debug mode, open current working directory
-        path = Directory.current.path;
-      } else {
-        // In release mode, open Application Support directory
-        final directory = await getApplicationSupportDirectory();
-        path = directory.path;
-      }
+      final path = await GameDataService.getSaveDirectoryPath();
 
       if (Platform.isMacOS) {
         await Process.run('open', [path]);
