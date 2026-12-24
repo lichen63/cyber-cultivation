@@ -22,6 +22,7 @@ class AppDelegate: FlutterAppDelegate {
   private var menuBarPopoverEventMonitor: Any?
   private var menuBarPopoverLocalEventMonitor: Any?
   private var currentPopoverItemId: String?
+  private var popoverLoadGeneration: Int = 0
   
   // Tray popup for window preview
   private var trayPopupPanel: BorderlessPopoverPanel?
@@ -456,7 +457,10 @@ class AppDelegate: FlutterAppDelegate {
       // Show native popover immediately for this menu bar item
       let itemId = sender.identifier?.rawValue ?? ""
       showMenuBarPopoverImmediately(itemId: itemId, from: sender)
-      
+
+      // Skip loading if clicking the same item toggled the popover closed
+      guard currentPopoverItemId == itemId else { return }
+
       // Check if this is a system stats item that can be loaded natively
       let systemStatsItems = ["cpu", "gpu", "ram", "disk", "network", "battery"]
       if systemStatsItems.contains(itemId) {
@@ -476,6 +480,18 @@ class AppDelegate: FlutterAppDelegate {
     // Snapshot main-thread UI state before hopping to a background queue
     let brightness = isDarkMode ? "dark" : "light"
     let labels = currentLabels
+    popoverLoadGeneration += 1
+    let generation = popoverLoadGeneration
+
+    if itemId == "network" {
+      loadNetworkStatsProgressively(
+        itemId: itemId,
+        brightness: brightness,
+        labels: labels,
+        generation: generation
+      )
+      return
+    }
 
     DispatchQueue.global(qos: .userInitiated).async { [weak self] in
       guard let self = self else { return }
@@ -500,17 +516,89 @@ class AppDelegate: FlutterAppDelegate {
       case "battery":
         data["processes"] = helper.getTopBatteryProcesses(limit: 5)
         data["uptime"] = ProcessInfo.processInfo.systemUptime
-      case "network":
-        data["processes"] = helper.getTopNetworkProcesses(limit: 5)
-        data["networkInfo"] = helper.getNetworkInfo()
       default:
         break
       }
       
       DispatchQueue.main.async {
-        // Only update if this is still the current popover item
-        if self.currentPopoverItemId == itemId {
+        // Only update if this is still the active popover request
+        if self.popoverLoadGeneration == generation && self.currentPopoverItemId == itemId {
           self.menuBarPopoverViewController?.updateData(data)
+        }
+      }
+    }
+  }
+
+  /// Loads fast local network info and processes in parallel so the popover renders
+  /// immediately, then asynchronously fills in Public IP if not already cached.
+  private func loadNetworkStatsProgressively(
+    itemId: String,
+    brightness: String,
+    labels: [String: String],
+    generation: Int
+  ) {
+    let helper = SystemProcessHelper.shared
+    let group = DispatchGroup()
+    let lock = NSLock()
+    var processes: [SystemProcessHelper.ProcessInfo] = []
+    var networkInfo: SystemProcessHelper.NetworkInfo = [:]
+
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+      let result = helper.getTopNetworkProcesses(limit: 5)
+      lock.lock()
+      processes = result
+      lock.unlock()
+      group.leave()
+    }
+
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+      let result = helper.getLocalNetworkInfo()
+      lock.lock()
+      networkInfo = result
+      lock.unlock()
+      group.leave()
+    }
+
+    group.notify(queue: .main) { [weak self] in
+      guard let self = self,
+            self.popoverLoadGeneration == generation,
+            self.currentPopoverItemId == itemId else {
+        return
+      }
+
+      lock.lock()
+      let resolvedProcesses = processes
+      let resolvedNetworkInfo = networkInfo
+      lock.unlock()
+
+      let data: [String: Any] = [
+        "itemId": itemId,
+        "brightness": brightness,
+        "isLoading": false,
+        "labels": labels,
+        "processes": resolvedProcesses,
+        "networkInfo": resolvedNetworkInfo
+      ]
+      self.menuBarPopoverViewController?.updateData(data)
+
+      // Fetch public IP asynchronously only if cache was cold/expired
+      if resolvedNetworkInfo["publicIp"] == "-" {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+          guard let publicIp = helper.getPublicIp() else { return }
+          DispatchQueue.main.async {
+            guard let self = self,
+                  self.popoverLoadGeneration == generation,
+                  self.currentPopoverItemId == itemId,
+                  var currentData = self.menuBarPopoverViewController?.currentData else {
+              return
+            }
+            var updatedInfo = currentData["networkInfo"] as? [String: String] ?? resolvedNetworkInfo
+            updatedInfo["publicIp"] = publicIp
+            currentData["networkInfo"] = updatedInfo
+            self.menuBarPopoverViewController?.updateData(currentData)
+          }
         }
       }
     }
@@ -866,6 +954,7 @@ class AppDelegate: FlutterAppDelegate {
       NSEvent.removeMonitor(localMonitor)
       menuBarPopoverLocalEventMonitor = nil
     }
+    popoverLoadGeneration += 1
     currentPopoverItemId = nil
     
     menuBarPopoverPanel?.hideWithAnimation {

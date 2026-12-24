@@ -1,3 +1,4 @@
+import CoreWLAN
 import Foundation
 
 /// Helper class to get system process information using shell commands
@@ -6,7 +7,18 @@ import Foundation
 class SystemProcessHelper {
     
     static let shared = SystemProcessHelper()
-    
+
+    private static let defaultCommandTimeout: TimeInterval = 5.0
+    private static let nettopCommandTimeout: TimeInterval = 3.0
+    private static let terminateGracePeriod: TimeInterval = 0.2
+    private static let publicIpCacheTTL: TimeInterval = 60.0
+    private static let publicIpRequestTimeout: TimeInterval = 3.0
+    private static let publicIpEndpoint = "https://api.ipify.org"
+
+    private let publicIpLock = NSLock()
+    private var cachedPublicIp: String?
+    private var cachedPublicIpAt: Date?
+
     private init() {}
     
     // MARK: - Process Data Types
@@ -186,7 +198,12 @@ class SystemProcessHelper {
     
     /// Get top network consuming processes using nettop
     func getTopNetworkProcesses(limit: Int = 5) -> [ProcessInfo] {
-        guard let output = runCommand("/usr/bin/nettop", arguments: ["-P", "-L", "1", "-J", "bytes_in,bytes_out"]) else {
+        // `-n` disables reverse DNS resolution so nettop never blocks on slow/VPN DNS
+        guard let output = runCommand(
+            "/usr/bin/nettop",
+            arguments: ["-P", "-L", "1", "-n", "-J", "bytes_in,bytes_out"],
+            timeout: Self.nettopCommandTimeout
+        ) else {
             return []
         }
         
@@ -370,13 +387,14 @@ class SystemProcessHelper {
     
     // MARK: - Network Info
     
-    /// Get basic network interface information
-    func getNetworkInfo() -> NetworkInfo {
+    /// Get fast local network interface information (without blocking on external public IP lookup).
+    /// Pre-fills `publicIp` from the short-lived cache if available.
+    func getLocalNetworkInfo() -> NetworkInfo {
         var info: NetworkInfo = [
             "interfaceType": "-",
             "networkName": "-",
             "localIp": "-",
-            "publicIp": "-",
+            "publicIp": getCachedPublicIp() ?? "-",
             "macAddress": "-",
             "gateway": "-"
         ]
@@ -442,38 +460,23 @@ class SystemProcessHelper {
                 }
             }
             
-            // Determine interface type and get WiFi SSID
+            // Determine interface type and get Wi-Fi SSID quickly without calling slow system_profiler
             var isWifi = false
             if iface.hasPrefix("en") {
-                // Try system_profiler SPAirPortDataType
-                if let profilerOutput = runCommand("/usr/sbin/system_profiler", arguments: ["SPAirPortDataType", "-json"]) {
-                    if profilerOutput.contains("spairport_current_network_information") {
-                        // Extract SSID
-                        if let ssidRange = profilerOutput.range(of: #"spairport_current_network_information[^}]*"_name"\s*:\s*"([^"]+)""#, options: .regularExpression) {
-                            isWifi = true
-                            info["interfaceType"] = "WiFi"
-                            let matchStr = String(profilerOutput[ssidRange])
-                            if let nameStart = matchStr.range(of: "\"_name\" : \""),
-                               let nameEnd = matchStr[nameStart.upperBound...].firstIndex(of: "\"") {
-                                let ssid = String(matchStr[nameStart.upperBound..<nameEnd])
-                                info["networkName"] = ssid == "<redacted>" || ssid.isEmpty ? "Connected" : ssid
-                            }
-                        }
+                if let wifiInterface = CWWiFiClient.shared().interface(withName: iface) {
+                    isWifi = true
+                    info["interfaceType"] = "WiFi"
+                    if let ssid = wifiInterface.ssid(), !ssid.isEmpty, ssid != "<redacted>" {
+                        info["networkName"] = ssid
+                    } else if let fallbackSsid = getWifiSsidViaNetworkSetup(iface) {
+                        info["networkName"] = fallbackSsid
+                    } else {
+                        info["networkName"] = "Connected"
                     }
-                }
-                
-                // Fallback to networksetup
-                if !isWifi {
-                    if let wifiOutput = runCommand("/usr/sbin/networksetup", arguments: ["-getairportnetwork", iface]) {
-                        if wifiOutput.contains("Current Wi-Fi Network:") || wifiOutput.contains("Current Airport Network:") {
-                            isWifi = true
-                            info["interfaceType"] = "WiFi"
-                            let parts = wifiOutput.components(separatedBy: ":")
-                            if parts.count >= 2 {
-                                info["networkName"] = parts[1...].joined(separator: ":").trimmingCharacters(in: .whitespaces)
-                            }
-                        }
-                    }
+                } else if let fallbackSsid = getWifiSsidViaNetworkSetup(iface) {
+                    isWifi = true
+                    info["interfaceType"] = "WiFi"
+                    info["networkName"] = fallbackSsid
                 }
             }
             
@@ -494,15 +497,98 @@ class SystemProcessHelper {
             }
         }
         
-        // Get public IP address
-        if let publicIpOutput = runCommand("/usr/bin/curl", arguments: ["-s", "-m", "2", "https://api.ipify.org"]) {
-            let publicIp = publicIpOutput.trimmingCharacters(in: .whitespacesAndNewlines)
-            if publicIp.range(of: #"^\d+\.\d+\.\d+\.\d+$"#, options: .regularExpression) != nil {
-                info["publicIp"] = publicIp
+        return info
+    }
+
+    /// Get complete network interface information including public IP
+    func getNetworkInfo() -> NetworkInfo {
+        var info = getLocalNetworkInfo()
+        if info["publicIp"] == "-", let publicIp = getPublicIp() {
+            info["publicIp"] = publicIp
+        }
+        return info
+    }
+
+    /// Returns a fresh cached public IP if within TTL.
+    func getCachedPublicIp() -> String? {
+        publicIpLock.lock()
+        defer { publicIpLock.unlock() }
+        guard let ip = cachedPublicIp,
+              let fetchedAt = cachedPublicIpAt,
+              Date().timeIntervalSince(fetchedAt) < Self.publicIpCacheTTL else {
+            return nil
+        }
+        return ip
+    }
+
+    /// Fetches the public IP address with a bounded timeout and short-lived cache.
+    func getPublicIp() -> String? {
+        if let cached = getCachedPublicIp() {
+            return cached
+        }
+        guard let url = URL(string: Self.publicIpEndpoint) else {
+            return nil
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = Self.publicIpRequestTimeout
+        config.timeoutIntervalForResource = Self.publicIpRequestTimeout
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+
+        let semaphore = DispatchSemaphore(value: 0)
+        let resultLock = NSLock()
+        var fetchedIp: String?
+
+        let task = session.dataTask(with: url) { data, response, _ in
+            defer { semaphore.signal() }
+            guard let httpResponse = response as? HTTPURLResponse,
+                  (200..<300).contains(httpResponse.statusCode),
+                  let data = data,
+                  let text = String(data: data, encoding: .utf8) else {
+                return
+            }
+            let candidate = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if candidate.range(of: #"^\d{1,3}(\.\d{1,3}){3}$"#, options: .regularExpression) != nil {
+                resultLock.lock()
+                fetchedIp = candidate
+                resultLock.unlock()
             }
         }
-        
-        return info
+        task.resume()
+        let waitResult = semaphore.wait(timeout: .now() + Self.publicIpRequestTimeout + 0.5)
+        if waitResult == .timedOut {
+            task.cancel()
+            return nil
+        }
+
+        resultLock.lock()
+        let resolvedIp = fetchedIp
+        resultLock.unlock()
+
+        if let ip = resolvedIp {
+            publicIpLock.lock()
+            cachedPublicIp = ip
+            cachedPublicIpAt = Date()
+            publicIpLock.unlock()
+        }
+        return resolvedIp
+    }
+
+    private func getWifiSsidViaNetworkSetup(_ iface: String) -> String? {
+        guard let wifiOutput = runCommand("/usr/sbin/networksetup", arguments: ["-getairportnetwork", iface]) else {
+            return nil
+        }
+        guard wifiOutput.contains("Current Wi-Fi Network:") || wifiOutput.contains("Current Airport Network:") else {
+            return nil
+        }
+        let parts = wifiOutput.components(separatedBy: ":")
+        guard parts.count >= 2 else { return nil }
+        let ssid = parts[1...].joined(separator: ":").trimmingCharacters(in: .whitespacesAndNewlines)
+        if ssid.isEmpty || ssid == "<redacted>" {
+            return nil
+        }
+        return ssid
     }
     
     // MARK: - Helper Methods
@@ -602,23 +688,53 @@ class SystemProcessHelper {
         return result
     }
 
-    private func runCommand(_ command: String, arguments: [String]) -> String? {
+    private func runCommand(
+        _ command: String,
+        arguments: [String],
+        timeout: TimeInterval = SystemProcessHelper.defaultCommandTimeout
+    ) -> String? {
         let task = Process()
         let pipe = Pipe()
-        
+
+        task.standardInput = FileHandle.nullDevice
         task.standardOutput = pipe
         task.standardError = FileHandle.nullDevice
         task.executableURL = URL(fileURLWithPath: command)
         task.arguments = arguments
-        
+
         do {
             try task.run()
-            // Drain stdout before waitUntilExit to avoid pipe buffer deadlocks on large outputs
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            return String(data: data, encoding: .utf8)
         } catch {
             return nil
         }
+
+        let readGroup = DispatchGroup()
+        var outputData = Data()
+        readGroup.enter()
+        DispatchQueue.global(qos: .utility).async {
+            // Drain stdout continuously to avoid pipe buffer deadlocks on large outputs
+            outputData = pipe.fileHandleForReading.readDataToEndOfFile()
+            readGroup.leave()
+        }
+
+        if readGroup.wait(timeout: .now() + timeout) == .timedOut {
+            if task.isRunning {
+                task.terminate()
+                if readGroup.wait(timeout: .now() + Self.terminateGracePeriod) == .timedOut && task.isRunning {
+                    let pid = task.processIdentifier
+                    if pid > 0 {
+                        kill(pid, SIGKILL)
+                    }
+                    _ = readGroup.wait(timeout: .now() + Self.terminateGracePeriod)
+                }
+            }
+            if !task.isRunning {
+                task.waitUntilExit()
+            }
+            return nil
+        }
+
+        task.waitUntilExit()
+        return String(data: outputData, encoding: .utf8)
     }
 }
