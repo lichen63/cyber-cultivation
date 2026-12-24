@@ -10,69 +10,105 @@ import FlutterMacOS
 let kAntiSleepSyntheticEventTag: Int64 = 0x6379_6265_72  // ASCII "cyber"
 
 class MouseMonitorStreamHandler: NSObject, FlutterStreamHandler {
+  private static let permissionRetryInterval: TimeInterval = 1.0
+
   private var eventTap: CFMachPort?
   private var runLoopSource: CFRunLoopSource?
   private var eventSink: FlutterEventSink?
   private var wakeObserver: NSObjectProtocol?
-  
+  private var permissionRetryTimer: Timer?
+
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    stopMonitoring()
     self.eventSink = events
-    
+
     // Get current mouse position immediately and send it
     if let mouseLocation = CGEvent(source: nil)?.location {
       sendMouseData(location: mouseLocation, type: .mouseMoved, eventSink: events)
     }
-    
-    // Request accessibility permissions with prompt
-    let options: NSDictionary = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
-    let trusted = AXIsProcessTrustedWithOptions(options)
-    
-    if !trusted {
-      return nil
+
+    if !startEventTap() {
+      startPermissionRetryTimer()
     }
-    
+
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    stopMonitoring()
+    self.eventSink = nil
+    return nil
+  }
+
+  deinit {
+    stopMonitoring()
+  }
+
+  /// Attempts to create and enable the global mouse CGEventTap.
+  /// Returns true if the tap is active, or false if accessibility permission is not yet granted.
+  @discardableResult
+  private func startEventTap() -> Bool {
+    if eventTap != nil {
+      return true
+    }
+    guard AXIsProcessTrusted() else {
+      return false
+    }
+
     // Create event tap for global mouse monitoring
     let eventMask = (1 << CGEventType.mouseMoved.rawValue) |
                     (1 << CGEventType.leftMouseDragged.rawValue) |
                     (1 << CGEventType.rightMouseDragged.rawValue) |
                     (1 << CGEventType.leftMouseDown.rawValue) |
                     (1 << CGEventType.rightMouseDown.rawValue)
-    
+
+    let callback: CGEventTapCallBack = { (proxy, type, event, refcon) -> Unmanaged<CGEvent>? in
+      guard let refcon = refcon else {
+        return Unmanaged.passUnretained(event)
+      }
+      // Re-enable the tap if macOS disabled it (e.g. after sleep/wake or timeout)
+      if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+        let handler = Unmanaged<MouseMonitorStreamHandler>.fromOpaque(refcon).takeUnretainedValue()
+        if let tap = handler.eventTap {
+          CGEvent.tapEnable(tap: tap, enable: true)
+        }
+        return Unmanaged.passUnretained(event)
+      }
+      let streamHandler = Unmanaged<MouseMonitorStreamHandler>.fromOpaque(refcon).takeUnretainedValue()
+      streamHandler.handleCGEvent(event: event)
+      return Unmanaged.passUnretained(event)
+    }
+
+    let userInfo = Unmanaged.passUnretained(self).toOpaque()
+    // Prefer listenOnly, falling back to defaultTap when Accessibility is granted without separate Input Monitoring.
     guard let eventTap = CGEvent.tapCreate(
       tap: .cgSessionEventTap,
       place: .headInsertEventTap,
       options: .listenOnly,
       eventsOfInterest: CGEventMask(eventMask),
-      callback: { (proxy, type, event, refcon) -> Unmanaged<CGEvent>? in
-        guard let refcon = refcon else {
-          return Unmanaged.passUnretained(event)
-        }
-        // Re-enable the tap if macOS disabled it (e.g. after sleep/wake or timeout)
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-          let handler = Unmanaged<MouseMonitorStreamHandler>.fromOpaque(refcon).takeUnretainedValue()
-          if let tap = handler.eventTap {
-            CGEvent.tapEnable(tap: tap, enable: true)
-          }
-          return Unmanaged.passUnretained(event)
-        }
-        let streamHandler = Unmanaged<MouseMonitorStreamHandler>.fromOpaque(refcon).takeUnretainedValue()
-        streamHandler.handleCGEvent(event: event)
-        return Unmanaged.passUnretained(event)
-      },
-      userInfo: Unmanaged.passUnretained(self).toOpaque()
+      callback: callback,
+      userInfo: userInfo
+    ) ?? CGEvent.tapCreate(
+      tap: .cgSessionEventTap,
+      place: .headInsertEventTap,
+      options: .defaultTap,
+      eventsOfInterest: CGEventMask(eventMask),
+      callback: callback,
+      userInfo: userInfo
     ) else {
-      return FlutterError(code: "EVENT_TAP_FAILED", message: "Failed to create mouse event tap", details: nil)
+      return false
     }
-    
+
     self.eventTap = eventTap
-    
-    // Create a run loop source and add it to the current run loop
-    runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
-    CFRunLoopAddSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
-    
+
+    // Create a run loop source and add it to the main run loop
+    let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
+    self.runLoopSource = source
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+
     // Enable the event tap
     CGEvent.tapEnable(tap: eventTap, enable: true)
-    
+
     // Re-enable the event tap after system wake from sleep
     wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didWakeNotification,
@@ -82,11 +118,37 @@ class MouseMonitorStreamHandler: NSObject, FlutterStreamHandler {
         CGEvent.tapEnable(tap: tap, enable: true)
       }
     }
-    
-    return nil
+
+    stopPermissionRetryTimer()
+    return true
   }
-  
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+
+  private func startPermissionRetryTimer() {
+    guard permissionRetryTimer == nil else { return }
+    let timer = Timer(
+      timeInterval: Self.permissionRetryInterval,
+      repeats: true
+    ) { [weak self] timer in
+      guard let self = self, self.eventSink != nil else {
+        timer.invalidate()
+        self?.permissionRetryTimer = nil
+        return
+      }
+      if self.startEventTap() {
+        self.stopPermissionRetryTimer()
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    permissionRetryTimer = timer
+  }
+
+  private func stopPermissionRetryTimer() {
+    permissionRetryTimer?.invalidate()
+    permissionRetryTimer = nil
+  }
+
+  private func stopMonitoring() {
+    stopPermissionRetryTimer()
     // Remove sleep/wake observer
     if let observer = wakeObserver {
       NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -96,13 +158,12 @@ class MouseMonitorStreamHandler: NSObject, FlutterStreamHandler {
     if let eventTap = eventTap {
       CGEvent.tapEnable(tap: eventTap, enable: false)
       if let runLoopSource = runLoopSource {
-        CFRunLoopRemoveSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
       }
+      CFMachPortInvalidate(eventTap)
       self.eventTap = nil
       self.runLoopSource = nil
     }
-    self.eventSink = nil
-    return nil
   }
   
   private func handleCGEvent(event: CGEvent) {

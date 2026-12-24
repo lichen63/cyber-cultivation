@@ -168,10 +168,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get accessibilityDialogInstructions =>
-      '请在系统设置 → 隐私与安全性 → 辅助功能中启用此应用的权限。';
+      '请在打开的系统设置页面中启用此应用的权限（隐私与安全性 → 辅助功能 或 系统与应用保护覆盖）。如列表中未显示，请点击左下角“+”手动添加。';
 
   @override
   String get accessibilityDialogOpenSettings => '打开设置';
+
+  @override
+  String get accessibilityDialogRevealApp => '显示应用';
 
   @override
   String get accessibilityDialogLater => '稍后';
@@ -1595,4 +1598,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get calendarWeekdaySat => '周六';
+
+  @override
+  String appVersionText(String version) {
+    return '版本 $version';
+  }
 }

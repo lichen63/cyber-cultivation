@@ -5,10 +5,11 @@
 // 'flutter create' template.
 
 // The application's name. By default this is also the title of the Flutter window.
-PRODUCT_NAME = CyberCultivation
+// Resolved per build configuration from Debug.xcconfig / Release.xcconfig.
+PRODUCT_NAME = $(APP_PRODUCT_NAME)
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.lichen.cyberCultivation
+PRODUCT_BUNDLE_IDENTIFIER = $(APP_BUNDLE_IDENTIFIER)
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2025 com.lichen. All rights reserved.

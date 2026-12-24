@@ -75,6 +75,10 @@ class MainFlutterWindow: NSWindow {
                 NSWorkspace.shared.open(url)
             }
             result(nil)
+        case "revealAppInFinder":
+            // Highlight the running .app bundle in Finder so users can easily add/drag it in System Settings
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+            result(nil)
         default:
             result(FlutterMethodNotImplemented)
         }

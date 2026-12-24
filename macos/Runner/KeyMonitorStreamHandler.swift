@@ -2,10 +2,13 @@ import Cocoa
 import FlutterMacOS
 
 class KeyMonitorStreamHandler: NSObject, FlutterStreamHandler {
+  private static let permissionRetryInterval: TimeInterval = 1.0
+
   private var eventTap: CFMachPort?
   private var runLoopSource: CFRunLoopSource?
   private var eventSink: FlutterEventSink?
   private var wakeObserver: NSObjectProtocol?
+  private var permissionRetryTimer: Timer?
   
   // Track the previous modifier flags to detect key-down vs key-up
   private var previousModifierFlags: CGEventFlags = []
@@ -45,19 +48,40 @@ class KeyMonitorStreamHandler: NSObject, FlutterStreamHandler {
   ]
   
   func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    stopMonitoring()
     self.eventSink = events
-    
-    // Request accessibility permissions with prompt
-    let options: NSDictionary = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
-    let trusted = AXIsProcessTrustedWithOptions(options)
-    
-    if !trusted {
-      return nil
+
+    if !startEventTap() {
+      startPermissionRetryTimer()
     }
-    
+
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    stopMonitoring()
+    self.eventSink = nil
+    return nil
+  }
+
+  deinit {
+    stopMonitoring()
+  }
+
+  /// Attempts to create and enable the global keyboard CGEventTap.
+  /// Returns true if the tap is active, or false if accessibility permission is not yet granted.
+  @discardableResult
+  private func startEventTap() -> Bool {
+    if eventTap != nil {
+      return true
+    }
+    guard AXIsProcessTrusted() else {
+      return false
+    }
+
     // Create event tap for global key monitoring (captures ALL keys, including letters and numbers)
     let eventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
-    
+
     guard let eventTap = CGEvent.tapCreate(
       tap: .cgSessionEventTap,
       place: .headInsertEventTap,
@@ -82,9 +106,9 @@ class KeyMonitorStreamHandler: NSObject, FlutterStreamHandler {
           streamHandler.handleCGEvent(event: event, type: type)
           return nil
         }
-        
+
         streamHandler.handleCGEvent(event: event, type: type)
-        
+
         // Workaround for Flutter crash with NumLock (71)
         if type == .keyDown {
           let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
@@ -96,18 +120,19 @@ class KeyMonitorStreamHandler: NSObject, FlutterStreamHandler {
       },
       userInfo: Unmanaged.passUnretained(self).toOpaque()
     ) else {
-      return FlutterError(code: "EVENT_TAP_FAILED", message: "Failed to create event tap", details: nil)
+      return false
     }
-    
+
     self.eventTap = eventTap
-    
-    // Create a run loop source and add it to the current run loop
-    runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
-    CFRunLoopAddSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
-    
+
+    // Create a run loop source and add it to the main run loop
+    let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, eventTap, 0)
+    self.runLoopSource = source
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+
     // Enable the event tap
     CGEvent.tapEnable(tap: eventTap, enable: true)
-    
+
     // Re-enable the event tap after system wake from sleep
     wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didWakeNotification,
@@ -117,11 +142,37 @@ class KeyMonitorStreamHandler: NSObject, FlutterStreamHandler {
         CGEvent.tapEnable(tap: tap, enable: true)
       }
     }
-    
-    return nil
+
+    stopPermissionRetryTimer()
+    return true
   }
-  
-  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+
+  private func startPermissionRetryTimer() {
+    guard permissionRetryTimer == nil else { return }
+    let timer = Timer(
+      timeInterval: Self.permissionRetryInterval,
+      repeats: true
+    ) { [weak self] timer in
+      guard let self = self, self.eventSink != nil else {
+        timer.invalidate()
+        self?.permissionRetryTimer = nil
+        return
+      }
+      if self.startEventTap() {
+        self.stopPermissionRetryTimer()
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    permissionRetryTimer = timer
+  }
+
+  private func stopPermissionRetryTimer() {
+    permissionRetryTimer?.invalidate()
+    permissionRetryTimer = nil
+  }
+
+  private func stopMonitoring() {
+    stopPermissionRetryTimer()
     // Remove sleep/wake observer
     if let observer = wakeObserver {
       NSWorkspace.shared.notificationCenter.removeObserver(observer)
@@ -131,13 +182,12 @@ class KeyMonitorStreamHandler: NSObject, FlutterStreamHandler {
     if let eventTap = eventTap {
       CGEvent.tapEnable(tap: eventTap, enable: false)
       if let runLoopSource = runLoopSource {
-        CFRunLoopRemoveSource(CFRunLoopGetCurrent(), runLoopSource, .commonModes)
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), runLoopSource, .commonModes)
       }
+      CFMachPortInvalidate(eventTap)
       self.eventTap = nil
       self.runLoopSource = nil
     }
-    self.eventSink = nil
-    return nil
   }
   
   private func handleCGEvent(event: CGEvent, type: CGEventType) {

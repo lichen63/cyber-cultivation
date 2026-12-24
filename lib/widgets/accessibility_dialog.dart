@@ -46,6 +46,16 @@ class AccessibilityService {
       // Ignore errors
     }
   }
+
+  /// Reveals the running .app bundle in Finder so users can add/drag it in System Settings.
+  static Future<void> revealAppInFinder() async {
+    if (!Platform.isMacOS) return;
+    try {
+      await _channel.invokeMethod<void>('revealAppInFinder');
+    } on PlatformException {
+      // Ignore errors
+    }
+  }
 }
 
 /// Dialog to prompt user to grant accessibility permission.
@@ -91,6 +101,7 @@ class AccessibilityDialog extends StatefulWidget {
 class _AccessibilityDialogState extends State<AccessibilityDialog> {
   Timer? _permissionCheckTimer;
   bool _isPolling = false;
+  bool _isOpeningSettings = false;
 
   AppThemeColors get _colors => widget.themeColors;
 
@@ -126,16 +137,35 @@ class _AccessibilityDialogState extends State<AccessibilityDialog> {
     }
   }
 
-  void _onOpenSettingsPressed() {
-    AccessibilityService.openAccessibilitySettings();
-    _startPolling();
-    widget.onOpenSettings?.call();
+  Future<void> _onOpenSettingsPressed() async {
+    if (_isOpeningSettings) return;
+    _isOpeningSettings = true;
+    try {
+      final isGranted = await AccessibilityService.requestAccessibility();
+      if (!mounted) return;
+      if (isGranted) {
+        _stopPolling();
+        Navigator.of(context).pop();
+        widget.onPermissionGranted?.call();
+        return;
+      }
+      await AccessibilityService.openAccessibilitySettings();
+      if (!mounted) return;
+      _startPolling();
+      widget.onOpenSettings?.call();
+    } finally {
+      _isOpeningSettings = false;
+    }
   }
 
   void _onLaterPressed() {
     _stopPolling();
     Navigator.of(context).pop();
     widget.onLater?.call();
+  }
+
+  Future<void> _onRevealAppPressed() async {
+    await AccessibilityService.revealAppInFinder();
   }
 
   @override
@@ -188,7 +218,10 @@ class _AccessibilityDialogState extends State<AccessibilityDialog> {
                 const SizedBox(height: 16),
                 Text(
                   l10n.accessibilityDialogInstructions,
-                  style: TextStyle(color: _colors.secondaryText, fontSize: AppConstants.fontSizeDialogHint),
+                  style: TextStyle(
+                    color: _colors.secondaryText,
+                    fontSize: AppConstants.fontSizeDialogHint,
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 24),
@@ -204,6 +237,14 @@ class _AccessibilityDialogState extends State<AccessibilityDialog> {
                         l10n.accessibilityDialogLater,
                         style: TextStyle(color: _colors.secondaryText),
                       ),
+                    ),
+                    OutlinedButton(
+                      onPressed: _onRevealAppPressed,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _colors.accent,
+                        side: BorderSide(color: _colors.accent),
+                      ),
+                      child: Text(l10n.accessibilityDialogRevealApp),
                     ),
                     ElevatedButton(
                       onPressed: _onOpenSettingsPressed,

@@ -49,8 +49,9 @@
     "systemStatsRefreshSeconds": "{seconds}秒",
     "accessibilityDialogTitle": "需要辅助功能权限",
     "accessibilityDialogContent": "此应用需要辅助功能权限来监控键盘和鼠标活动，以获得修仙体验。",
-    "accessibilityDialogInstructions": "请在系统设置 → 隐私与安全性 → 辅助功能中启用此应用的权限。",
+    "accessibilityDialogInstructions": "请在打开的系统设置页面中启用此应用的权限（隐私与安全性 → 辅助功能 或 系统与应用保护覆盖）。如列表中未显示，请点击左下角“+”手动添加。",
     "accessibilityDialogOpenSettings": "打开设置",
+    "accessibilityDialogRevealApp": "显示应用",
     "accessibilityDialogLater": "稍后",
     "todoTitle": "待办",
     "todoStatusTodo": "待办",
@@ -532,5 +533,6 @@
     "calendarWeekdayWed": "周三",
     "calendarWeekdayThu": "周四",
     "calendarWeekdayFri": "周五",
-    "calendarWeekdaySat": "周六"
+    "calendarWeekdaySat": "周六",
+    "appVersionText": "版本 {version}"
 }

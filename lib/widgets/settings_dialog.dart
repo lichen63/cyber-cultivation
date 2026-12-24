@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:cyber_cultivation/l10n/app_localizations.dart';
 import '../constants.dart';
@@ -39,6 +40,7 @@ class SettingsDialog extends StatefulWidget {
   final KeyShieldConfig keyShieldConfig;
   final ValueChanged<KeyShieldConfig> onKeyShieldConfigChanged;
   final VoidCallback? onResetLevelExp;
+  final String? appVersion;
 
   const SettingsDialog({
     super.key,
@@ -69,6 +71,7 @@ class SettingsDialog extends StatefulWidget {
     required this.keyShieldConfig,
     required this.onKeyShieldConfigChanged,
     this.onResetLevelExp,
+    this.appVersion,
   });
 
   @override
@@ -88,6 +91,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late AppThemeMode _themeMode;
   late MenuBarSettings _menuBarSettings;
   late KeyShieldConfig _keyShieldConfig;
+  String? _appVersion;
 
   AppThemeColors get _colors => widget.themeColors;
 
@@ -106,6 +110,23 @@ class _SettingsDialogState extends State<SettingsDialog> {
     _themeMode = widget.themeMode;
     _menuBarSettings = widget.menuBarSettings;
     _keyShieldConfig = widget.keyShieldConfig;
+    _appVersion = widget.appVersion;
+    if (_appVersion == null) {
+      _loadAppVersion();
+    }
+  }
+
+  /// Loads the application version from platform package metadata.
+  Future<void> _loadAppVersion() async {
+    try {
+      final packageInfo = await PackageInfo.fromPlatform();
+      if (!mounted) return;
+      if (packageInfo.version.isNotEmpty) {
+        setState(() => _appVersion = packageInfo.version);
+      }
+    } catch (e) {
+      debugPrint('Error loading app version: $e');
+    }
   }
 
   @override
@@ -204,6 +225,10 @@ class _SettingsDialogState extends State<SettingsDialog> {
           if (widget.onResetLevelExp != null) ...[
             const SizedBox(height: 24),
             _buildResetLevelExpButton(l10n),
+          ],
+          if (_appVersion != null && _appVersion!.isNotEmpty) ...[
+            const SizedBox(height: AppConstants.settingsVersionTopSpacing),
+            _buildAppVersionText(l10n),
           ],
         ],
       ),
@@ -536,6 +561,18 @@ class _SettingsDialogState extends State<SettingsDialog> {
           padding: const EdgeInsets.symmetric(vertical: 12),
         ),
         child: Text(l10n.resetLevelExpText),
+      ),
+    );
+  }
+
+  Widget _buildAppVersionText(AppLocalizations l10n) {
+    return Center(
+      child: Text(
+        l10n.appVersionText(_appVersion!),
+        style: TextStyle(
+          color: _colors.secondaryText,
+          fontSize: AppConstants.fontSizeDialogHint,
+        ),
       ),
     );
   }

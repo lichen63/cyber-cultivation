@@ -208,6 +208,7 @@ class AppConstants {
   static const double mouseDotSize = 16.0;
   static const double systemStatBoxSize = 130.0;
   static const double systemStatSpacing = 10.0;
+  static const double settingsVersionTopSpacing = 16.0;
 
   // EXP Bar Dimensions
   static const double expBarHeight = 40.0;

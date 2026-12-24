@@ -170,10 +170,13 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get accessibilityDialogInstructions =>
-      'Please enable accessibility for this app in System Settings → Privacy & Security → Accessibility.';
+      'Please enable this app in the opened System Settings page (Privacy & Security → Accessibility or System & App Protection Override). If it is not listed, click \'+\' to add it.';
 
   @override
   String get accessibilityDialogOpenSettings => 'Open Settings';
+
+  @override
+  String get accessibilityDialogRevealApp => 'Reveal App';
 
   @override
   String get accessibilityDialogLater => 'Later';
@@ -1659,4 +1662,9 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get calendarWeekdaySat => 'Sat';
+
+  @override
+  String appVersionText(String version) {
+    return 'Version $version';
+  }
 }

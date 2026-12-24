@@ -413,7 +413,7 @@ abstract class AppLocalizations {
   /// Instructions for granting accessibility permission
   ///
   /// In en, this message translates to:
-  /// **'Please enable accessibility for this app in System Settings → Privacy & Security → Accessibility.'**
+  /// **'Please enable this app in the opened System Settings page (Privacy & Security → Accessibility or System & App Protection Override). If it is not listed, click \'+\' to add it.'**
   String get accessibilityDialogInstructions;
 
   /// Button to open system settings
@@ -421,6 +421,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Open Settings'**
   String get accessibilityDialogOpenSettings;
+
+  /// Button to reveal the app bundle in Finder for adding to System Settings
+  ///
+  /// In en, this message translates to:
+  /// **'Reveal App'**
+  String get accessibilityDialogRevealApp;
 
   /// Button to dismiss and do later
   ///
@@ -3043,6 +3049,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sat'**
   String get calendarWeekdaySat;
+
+  /// Application version label displayed at the bottom of the settings dialog
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version}'**
+  String appVersionText(String version);
 }
 
 class _AppLocalizationsDelegate
